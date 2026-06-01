@@ -1631,73 +1631,116 @@ async function pushToSheets() {
 
 async function pullFromSheets() {
   const cfg = loadSheetsConfig();
-  if (!cfg || !cfg.url) return false;
+  if (!cfg || !cfg.url) {
+    console.log('No hay configuración de Sheets');
+    return false;
+  }
+  
   const lastSync = localStorage.getItem('renaper_last_pull') || 0;
-  if (Date.now() - parseInt(lastSync) < 30000) return false;
+  if (Date.now() - parseInt(lastSync) < 30000) {
+    console.log('Pull muy reciente, omitiendo...');
+    return false;
+  }
+  
   try {
-    const response = await fetch(`${cfg.url}?action=pull`);
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    console.log('Conectando a:', cfg.url);
+    const response = await fetch(cfg.url + '?action=pull');
+    
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    
     const remoteData = await response.json();
-    if (remoteData && remoteData.sats && Array.isArray(remoteData.sats)) {
+    console.log('Respuesta del servidor:', remoteData);
+    
+    // Verificar diferentes formatos de respuesta
+    let satsData = [];
+    let maquinasData = [];
+    let lotesData = [];
+    
+    // Caso 1: La respuesta tiene {sats: [], maquinas: [], lotes: []}
+    if (remoteData.sats && Array.isArray(remoteData.sats)) {
+      satsData = remoteData.sats;
+      maquinasData = remoteData.maquinas || [];
+      lotesData = remoteData.lotes || [];
+    }
+    // Caso 2: La respuesta tiene {data: {sats: []}}
+    else if (remoteData.data && remoteData.data.sats) {
+      satsData = remoteData.data.sats;
+      maquinasData = remoteData.data.maquinas || [];
+      lotesData = remoteData.data.lotes || [];
+    }
+    // Caso 3: La respuesta es solo {status: "online"} (no hay datos aún)
+    else if (remoteData.status === 'online') {
+      console.log('Web App online, pero sin datos guardados aún');
+      localStorage.setItem('renaper_last_pull', Date.now().toString());
+      return false;
+    }
+    
+    if (satsData.length > 0) {
       const localSatIds = new Set(db.sats.map(s => s.id));
-      const newSats = remoteData.sats.filter(s => s.id && !localSatIds.has(s.id));
+      const newSats = satsData.filter(s => s.id && !localSatIds.has(s.id));
+      
       if (newSats.length > 0) {
         for (const newSatData of newSats) {
           const newSat = {
             id: newSatData.id,
-            nombre: newSatData.nombre,
-            fechaIni: newSatData.fecha_ini,
-            fechaFin: newSatData.fecha_fin,
-            responsable: newSatData.responsable,
-            proveedor: newSatData.proveedor,
-            desc: newSatData.desc,
+            nombre: newSatData.nombre || newSatData.sat_nombre || 'SAT sin nombre',
+            fechaIni: newSatData.fecha_ini || newSatData.fechaIni || '',
+            fechaFin: newSatData.fecha_fin || newSatData.fechaFin || '',
+            responsable: newSatData.responsable || '',
+            proveedor: newSatData.proveedor || '',
+            desc: newSatData.desc || '',
             creado: newSatData.creado || new Date().toLocaleDateString('es-AR'),
             machines: [],
             lotes: [],
             images: { malas: [], machine: [] }
           };
-          if (remoteData.maquinas) {
-            const satMaquinas = remoteData.maquinas.filter(m => m.sat_id === newSatData.id);
-            for (const m of satMaquinas) {
-              newSat.machines.push({
-                id: m.mach_id,
-                marca: m.marca,
-                modelo: m.modelo,
-                serie: m.serie,
-                mac: m.mac,
-                interno: m.interno,
-                chutro: m.chutro,
-                estado: m.estado,
-                obs: m.obs
-              });
-            }
+          
+          // Buscar máquinas asociadas
+          const satMaquinas = maquinasData.filter(m => m.sat_id === newSatData.id || m.satId === newSatData.id);
+          for (const m of satMaquinas) {
+            newSat.machines.push({
+              id: m.mach_id || m.id || ('M' + Date.now() + Math.random()),
+              marca: m.marca || '',
+              modelo: m.modelo || '',
+              serie: m.serie || '',
+              mac: m.mac || '',
+              interno: m.interno || '',
+              chutro: m.chutro || '',
+              estado: m.estado || 'pendiente',
+              obs: m.obs || ''
+            });
           }
-          if (remoteData.lotes) {
-            const satLotes = remoteData.lotes.filter(l => l.sat_id === newSatData.id);
-            for (const l of satLotes) {
-              newSat.lotes.push({
-                id: l.id,
-                num: l.numero,
-                ot: l.ot,
-                fecha: l.fecha,
-                tramite: l.tramite,
-                maq: l.maquina_id,
-                hIni: l.hora_ini,
-                hFin: l.hora_fin,
-                durMin: l.duracion_min,
-                total: l.total,
-                buenas: l.buenas,
-                malasMaq: l.malas_maq,
-                falsas: l.falsas,
-                datos: l.malas_datos,
-                totalMalas: l.total_malas,
-                obs: l.obs
-              });
-            }
+          
+          // Buscar lotes asociados
+          const satLotes = lotesData.filter(l => l.sat_id === newSatData.id || l.satId === newSatData.id);
+          for (const l of satLotes) {
+            newSat.lotes.push({
+              id: l.id || ('L' + Date.now() + Math.random()),
+              num: l.numero || l.num || '',
+              ot: l.ot || '',
+              fecha: l.fecha || '',
+              tramite: l.tramite || '',
+              maq: l.maquina_id || l.maq || '',
+              hIni: l.hora_ini || l.hIni || '',
+              hFin: l.hora_fin || l.hFin || '',
+              durMin: l.duracion_min || l.durMin || null,
+              total: l.total || 0,
+              buenas: l.buenas || 0,
+              malasMaq: l.malas_maq || l.malasMaq || 0,
+              falsas: l.falsas || 0,
+              datos: l.malas_datos || l.datos || 0,
+              totalMalas: l.total_malas || l.totalMalas || 0,
+              obs: l.obs || ''
+            });
           }
+          
           db.sats.push(newSat);
         }
+        
         save();
+        
         if (!currentSATId) {
           renderHome();
         } else {
@@ -1711,17 +1754,25 @@ async function pullFromSheets() {
             updateImageSelects();
             renderImages('malas');
             renderImages('machine');
+            if (document.getElementById('panel-resumen').classList.contains('active')) {
+              buildResumen();
+            }
           }
         }
+        
         localStorage.setItem('renaper_last_pull', Date.now().toString());
         notify(`📥 Se importaron ${newSats.length} SAT(s) desde la nube`);
         return true;
+      } else {
+        console.log('No hay nuevos SATs para importar');
       }
     }
+    
     localStorage.setItem('renaper_last_pull', Date.now().toString());
     return false;
   } catch (err) {
     console.error('Error en pullFromSheets:', err);
+    notify('Error al traer datos: ' + err.message, true);
     return false;
   }
 }
