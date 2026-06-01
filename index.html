@@ -1588,41 +1588,50 @@ function buildSheetsPayload() {
 async function pushToSheets() {
   const cfg = loadSheetsConfig();
   if (!cfg || !cfg.url) {
-    notify('⚠️ No hay configuración de Google Sheets. Primero conectate en el botón 🔗 GOOGLE SHEETS', true);
+    notify('⚠️ No hay configuración de Google Sheets', true);
     return false;
   }
+  
   const res = document.getElementById('sheets-test-result');
   if (res) {
     res.style.display = 'block';
     res.style.color = 'var(--warn)';
     res.textContent = '⏳ Enviando datos a la nube...';
   }
-  const payload = { action: 'sync', data: buildSheetsPayload() };
+  
+  const payload = buildSheetsPayload();
+  
   try {
     const response = await fetch(cfg.url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
+      body: JSON.stringify({ action: 'sync', data: payload })
     });
-    if (!response.ok) throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+    
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    
     const result = await response.json();
-    if (result && result.ok) {
+    console.log('Respuesta push:', result);
+    
+    if (result && (result.ok === true || result.status === 'success')) {
       if (res) {
         res.style.color = 'var(--ok)';
-        res.textContent = `✅ Sincronizado correctamente - ${new Date().toLocaleTimeString()}`;
+        res.textContent = `✅ Sincronizado - ${new Date().toLocaleTimeString()}`;
         setTimeout(() => { if (res) res.style.display = 'none'; }, 3000);
       }
       notify('✅ Datos sincronizados con Google Sheets');
       localStorage.setItem('renaper_last_sync', Date.now().toString());
       return true;
     } else {
-      throw new Error(result?.error || 'Error desconocido del servidor');
+      throw new Error(result?.error || 'Error desconocido');
     }
   } catch (err) {
     console.error('Error en pushToSheets:', err);
     if (res) {
       res.style.color = 'var(--danger)';
-      res.textContent = `❌ Error: ${err.message}\n\nVerificá que el Web App esté publicado y la URL sea correcta.`;
+      res.textContent = `❌ Error: ${err.message}`;
     }
     notify(`Error al sincronizar: ${err.message}`, true);
     return false;
